@@ -25,8 +25,13 @@
 #include <darlingserver/logging.hpp>
 
 #include <fstream>
-#include <regex>
 
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <fcntl.h>
+#include <linux/fs.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 
 static DarlingServer::Log processLog("process");
@@ -477,59 +482,126 @@ DarlingServer::Process::MemoryInfo DarlingServer::Process::memoryInfo() const {
 	return info;
 };
 
-static const std::regex memoryRegionEntryRegex("([0-9a-fA-F]+)\\-([0-9a-fA-F]+)\\s+((?:r|w|x|p|s|\\-)+)\\s+([0-9a-fA-F]+)");
+namespace {
+	struct MapsEntry {
+		uintptr_t startAddress;
+		uintptr_t endAddress;
+		uint64_t mapOffset;
+		int protection;
+		bool shared;
+	};
+
+	// Finds the mapping that covers the address or, with `orNext`, the first one after it.
+	//
+	// Programs ask for this a lot (Xcode's tools do it thousands of times while they start), so it has to be quick: the
+	// kernel is asked for just that mapping when it can do it (Linux 6.11 and later).
+	bool findMapsEntry(pid_t pid, uintptr_t address, bool orNext, MapsEntry& entry) {
+		int fd = open(("/proc/" + std::to_string(pid) + "/maps").c_str(), O_RDONLY | O_CLOEXEC);
+
+		if (fd < 0) {
+			return false;
+		}
+
+#ifdef PROCMAP_QUERY
+		struct procmap_query query = {};
+		query.size = sizeof(query);
+		query.query_flags = orNext ? PROCMAP_QUERY_COVERING_OR_NEXT_VMA : 0;
+		query.query_addr = address;
+
+		if (ioctl(fd, PROCMAP_QUERY, &query) == 0) {
+			close(fd);
+			entry.startAddress = query.vma_start;
+			entry.endAddress = query.vma_end;
+			entry.mapOffset = query.vma_offset;
+			entry.protection = 0;
+			if (query.vma_flags & PROCMAP_QUERY_VMA_READABLE) {
+				entry.protection |= PROT_READ;
+			}
+			if (query.vma_flags & PROCMAP_QUERY_VMA_WRITABLE) {
+				entry.protection |= PROT_WRITE;
+			}
+			if (query.vma_flags & PROCMAP_QUERY_VMA_EXECUTABLE) {
+				entry.protection |= PROT_EXEC;
+			}
+			entry.shared = (query.vma_flags & PROCMAP_QUERY_VMA_SHARED) != 0;
+			return true;
+		} else if (errno == ENOENT) {
+			close(fd);
+			return false;
+		}
+#endif
+
+		FILE* file = fdopen(fd, "re");
+
+		if (!file) {
+			close(fd);
+			return false;
+		}
+
+		char* line = nullptr;
+		size_t capacity = 0;
+		bool found = false;
+
+		// the entries are sorted in ascending order
+		while (!found && getline(&line, &capacity, file) >= 0) {
+			unsigned long start, end, offset;
+			char perms[5];
+
+			if (sscanf(line, "%lx-%lx %4s %lx", &start, &end, perms, &offset) != 4) {
+				processLog.warning() << "Encountered malformed `/proc/<pid>/maps` entry? Definitely a bug (on our part)." << processLog.endLog;
+				continue;
+			}
+
+			if (end <= address) {
+				continue;
+			}
+
+			if (start > address && !orNext) {
+				break;
+			}
+
+			entry.startAddress = start;
+			entry.endAddress = end;
+			entry.mapOffset = offset;
+			entry.protection = 0;
+			if (strchr(perms, 'r')) {
+				entry.protection |= PROT_READ;
+			}
+			if (strchr(perms, 'w')) {
+				entry.protection |= PROT_WRITE;
+			}
+			if (strchr(perms, 'x')) {
+				entry.protection |= PROT_EXEC;
+			}
+			entry.shared = strchr(perms, 's') != nullptr;
+			found = true;
+		}
+
+		free(line);
+		fclose(file);
+		return found;
+	}
+};
 
 DarlingServer::Process::MemoryRegionInfo DarlingServer::Process::memoryRegionInfo(uintptr_t address) const {
 	if (isDead()) {
 		throw std::system_error(ESRCH, std::generic_category(), "dead process; can't call memoryRegionInfo");
 	}
 
-	MemoryRegionInfo info;
-	std::ifstream file("/proc/" + std::to_string(_pid) + "/maps");
-	std::string line;
+	MapsEntry entry;
 
-	uintptr_t endAddress;
-
-	while (std::getline(file, line)) {
-		std::smatch match;
-
-		if (!std::regex_search(line, match, memoryRegionEntryRegex)) {
-			processLog.warning() << "Encountered malformed `/proc/<pid>/maps` entry? Definitely a bug (on our part)." << processLog.endLog;
-			continue;
-		}
-
-		info.startAddress = std::stoul(match[1].str(), nullptr, 16);
-		endAddress = std::stoul(match[2].str(), nullptr, 16);
-
-		if (endAddress <= address || info.startAddress > address) {
-			continue;
-		}
-
-		info.pageCount = (endAddress - info.startAddress) / sysconf(_SC_PAGESIZE);
-
-		info.mapOffset = std::stoul(match[4].str(), nullptr, 16);
-
-		auto perms = match[3].str();
-
-		info.protection = 0;
-
-		if (perms.find('r') != std::string::npos) {
-			info.protection |= PROT_READ;
-		}
-		if (perms.find('w') != std::string::npos) {
-			info.protection |= PROT_WRITE;
-		}
-		if (perms.find('x') != std::string::npos) {
-			info.protection |= PROT_EXEC;
-		}
-
-		info.shared = perms.find('s') != std::string::npos;
-
-		return info;
+	if (!findMapsEntry(_pid, address, false, entry)) {
+		processLog.warning() << *this << ": Address 0x" << std::hex << address << " not found in \"/proc/" << std::dec << _pid << "/maps\"" << processLog.endLog;
+		throw std::system_error(EFAULT, std::generic_category());
 	}
 
-	processLog.warning() << *this << ": Address 0x" << std::hex << address << " not found in \"/proc/" << std::dec << _pid << "/maps\"" << processLog.endLog;
-	throw std::system_error(EFAULT, std::generic_category());
+	MemoryRegionInfo info;
+	info.startAddress = entry.startAddress;
+	info.pageCount = (entry.endAddress - entry.startAddress) / sysconf(_SC_PAGESIZE);
+	info.mapOffset = entry.mapOffset;
+	info.protection = entry.protection;
+	info.shared = entry.shared;
+	return info;
 };
 
 #if DSERVER_EXTENDED_DEBUG
@@ -669,34 +741,24 @@ void DarlingServer::Process::syncMemory(uintptr_t address, size_t size, int sync
 	return thread->syncMemory(address, size, sync_flags);
 };
 
-static const std::regex memoryRegionEntryAddressRegex("([0-9a-fA-F]+)\\-([0-9a-fA-F]+)");
-
 uintptr_t DarlingServer::Process::getNextRegion(uintptr_t address) const {
 	if (isDead()) {
 		throw std::system_error(ESRCH, std::generic_category(), "dead process; can't call getNextRegion");
 	}
 
-	std::ifstream file("/proc/" + std::to_string(_pid) + "/maps");
-	std::string line;
+	MapsEntry entry;
 
-	while (std::getline(file, line)) {
-		std::smatch match;
+	if (!findMapsEntry(_pid, address, true, entry)) {
+		return 0;
+	}
 
-		if (!std::regex_search(line, match, memoryRegionEntryAddressRegex)) {
-			processLog.warning() << "Encountered malformed `/proc/<pid>/maps` entry? Definitely a bug (on our part)." << processLog.endLog;
-			continue;
-		}
+	if (entry.startAddress > address) {
+		return entry.startAddress;
+	}
 
-		auto startAddress = std::stoul(match[1].str(), nullptr, 16);
-		auto endAddress = std::stoul(match[2].str(), nullptr, 16);
-
-		if (startAddress <= address) {
-			continue;
-		}
-
-		// /proc/<pid>/maps is sorted in ascending order, so as soon as we find a line with a starting address greater than `address`, that's the next region
-
-		return startAddress;
+	// that's the one the address is in
+	if (findMapsEntry(_pid, entry.endAddress, true, entry)) {
+		return entry.startAddress;
 	}
 
 	return 0;
