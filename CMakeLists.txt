@@ -2,6 +2,10 @@ project(darlingserver)
 
 cmake_minimum_required(VERSION 3.13)
 
+add_executable(dserver_spin_policy_test tests/spin-policy.cpp)
+target_include_directories(dserver_spin_policy_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_test(NAME dserver_spin_policy COMMAND dserver_spin_policy_test)
+
 option(DSERVER_TOOLS "Build darlingserver tools (for debugging)" OFF)
 option(DSERVER_ASAN "Build darlingserver with ASAN" OFF)
 option(DSERVER_UBSAN "Build darlingserver with UBSAN" OFF)

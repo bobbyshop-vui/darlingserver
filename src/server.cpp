@@ -18,7 +18,9 @@
  */
 
 #include <cstdint>
+#include <cstdlib>
 #include <darlingserver/server.hpp>
+#include "server-spin.hpp"
 #include <sys/socket.h>
 #include <stdexcept>
 #include <errno.h>
@@ -41,6 +43,16 @@
 #include <darlingserver/logging.hpp>
 
 static DarlingServer::Server* sharedInstancePointer = nullptr;
+
+static inline void serverSpinHint() {
+#if defined(__i386__) || defined(__x86_64__)
+	__asm__ __volatile__("pause" ::: "memory");
+#elif defined(__aarch64__)
+	__asm__ __volatile__("yield" ::: "memory");
+#else
+	std::this_thread::yield();
+#endif
+}
 
 struct DTapeHooks {
 	static void dtape_hook_thread_suspend(void* thread_context, dtape_thread_continuation_callback_f continuationCallback, void* continuationContext, libsimple_lock_t* unlockMe) {
@@ -532,6 +544,8 @@ void DarlingServer::Server::start() {
 	// perform dtape initialization that requires a microthread context
 	Thread::kernelSync(dtape_init_in_thread);
 
+	SpinPolicy spinPolicy(parseSpinIntervalUs(std::getenv("DSERVER_SPIN_US")));
+
 	while (true) {
 		if (_canRead) {
 			_canRead = _inbox.receiveMany(_listenerSocket);
@@ -562,7 +576,9 @@ void DarlingServer::Server::start() {
 		}
 
 		struct epoll_event events[16];
-		int ret = epoll_wait(_epollFD, events, 16, -1);
+		int waitTimeout = spinPolicy.shouldPoll(SpinPolicy::Clock::now()) ? 0 : -1;
+		int ret = epoll_wait(_epollFD, events, 16, waitTimeout);
+		const bool spinEmptyPoll = ret == 0 && waitTimeout == 0;
 
 		if (ret < 0) {
 			if (errno == EINTR) {
@@ -578,6 +594,7 @@ void DarlingServer::Server::start() {
 			if (event->data.ptr == this) {
 				if (event->events & EPOLLIN) {
 					_canRead = true;
+					spinPolicy.listenerBecameReadable(SpinPolicy::Clock::now());
 				}
 
 				if (event->events & EPOLLOUT) {
@@ -647,6 +664,13 @@ void DarlingServer::Server::start() {
 		_monitorsLock.lock();
 		_monitorsWaitingToDie.clear();
 		_monitorsLock.unlock();
+
+		if (spinEmptyPoll) {
+			auto now = SpinPolicy::Clock::now();
+			spinPolicy.emptyPoll(now);
+			if (spinPolicy.shouldPoll(now))
+				serverSpinHint();
+		}
 	}
 
 	// shouldn't ever be reached (exiting the main loop would be an error), but just in case
