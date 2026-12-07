@@ -1,7 +1,11 @@
 project(darlingserver-duct-tape)
 
+add_subdirectory(crypto)
+
 include_directories(
 	defines
+	# darlingserver's own versions of kernel interfaces (random numbers, digests)
+	kpi-include
 	xnu/osfmk
 	xnu/bsd
 	xnu/libkern
@@ -328,7 +332,7 @@ add_library(darlingserver_duct_tape STATIC
 
 	xnu/osfmk/i386/rtclock.c
 
-	xnu/osfmk/prng/prng_random.c
+	src/random.c
 
 	xnu/osfmk/vm/vm32_user.c
 
@@ -384,4 +388,9 @@ add_dependencies(darlingserver_duct_tape
 
 target_link_libraries(darlingserver_duct_tape PUBLIC
 	libsimple_darlingserver
+)
+
+# private, so that the host include directories of its dependencies do not reach XNU code
+target_link_libraries(darlingserver_duct_tape PRIVATE
+	darlingserver_crypto
 )

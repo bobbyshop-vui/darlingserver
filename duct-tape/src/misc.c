@@ -44,7 +44,6 @@ char version[] = "Darling 11.5";
 #endif
 
 int vsnprintf(char* buffer, size_t buffer_size, const char* format, va_list args);
-ssize_t getrandom(void* buf, size_t buflen, unsigned int flags);
 
 
 void dtape_logv(dtape_log_level_t level, const char* format, va_list args) {
@@ -60,10 +59,6 @@ void dtape_log(dtape_log_level_t level, const char* format, ...) {
 	va_end(args);
 };
 
-
-void read_frandom(void* buffer, unsigned int numBytes) {
-	getrandom(buffer, numBytes, 0);
-};
 
 void kprintf(const char* fmt, ...) {
 	va_list args;
