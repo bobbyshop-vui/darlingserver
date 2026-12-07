@@ -689,6 +689,9 @@ std::string DarlingServer::Process::executablePath() const {
 void DarlingServer::Process::setExecutablePath(std::string path) {
 	std::unique_lock lock(_rwlock);
 	_executablePath = std::move(path);
+	if (_dtapeTask) {
+		dtape_task_set_executable_path(_dtapeTask, _executablePath.c_str());
+	}
 };
 
 uintptr_t DarlingServer::Process::allocatePages(size_t pageCount, int protection, uintptr_t addressHint, bool fixed, bool overwrite) {
