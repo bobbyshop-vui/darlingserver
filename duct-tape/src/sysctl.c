@@ -76,6 +76,16 @@ struct dtape_kinfo_ctx {
 	int error;
 };
 
+// darlingserver keeps the credentials in the task's audit token (see dtape_task_uidgid)
+#define DTAPE_FILL_KINFO_CREDS(proc, ep) do { \
+	audit_token_t* token = &dtape_task_for_proc(proc)->xnu_task.audit_token; \
+	(ep)->e_pcred.p_ruid = (ep)->e_pcred.p_svuid = token->val[1]; \
+	(ep)->e_pcred.p_rgid = (ep)->e_pcred.p_svgid = token->val[2]; \
+	(ep)->e_ucred.cr_uid = token->val[1]; \
+	(ep)->e_ucred.cr_ngroups = 1; \
+	(ep)->e_ucred.cr_groups[0] = token->val[2]; \
+} while (0)
+
 static void dtape_fill_user64_proc(struct proc* proc, struct user64_kinfo_proc* kp) {
 	struct user64_extern_proc* exp = &kp->kp_proc;
 	struct user64_eproc* ep = &kp->kp_eproc;
@@ -92,6 +102,7 @@ static void dtape_fill_user64_proc(struct proc* proc, struct user64_kinfo_proc* 
 	ep->e_ppid = proc->p_ppid;
 	ep->e_pgid = proc->p_pgrpid;
 	ep->e_tdev = NODEV;
+	DTAPE_FILL_KINFO_CREDS(proc, ep);
 };
 
 static void dtape_fill_user32_proc(struct proc* proc, struct user32_kinfo_proc* kp) {
@@ -110,6 +121,7 @@ static void dtape_fill_user32_proc(struct proc* proc, struct user32_kinfo_proc* 
 	ep->e_ppid = proc->p_ppid;
 	ep->e_pgid = proc->p_pgrpid;
 	ep->e_tdev = NODEV;
+	DTAPE_FILL_KINFO_CREDS(proc, ep);
 };
 
 static bool dtape_kinfo_cb(struct proc* proc, void* context) {

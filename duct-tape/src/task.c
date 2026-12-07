@@ -20,6 +20,7 @@
 #include <ipc/ipc_hash.h>
 
 #include <sys/proc_internal.h>
+#include <kern/cs_blobs.h>
 
 #include <kern/clock.h>
 
@@ -145,7 +146,9 @@ dtape_task_t* dtape_task_create(dtape_task_t* parent_task, uint32_t nsid, void* 
 	task->bsd_proc->p_pid = nsid;
 	task->bsd_proc->p_pgrpid = nsid;
 	task->bsd_proc->p_uniqueid = __atomic_fetch_add(&dtape_next_uniqueid, 1, __ATOMIC_RELAXED);
-	task->bsd_proc->p_csflags = 0;
+	// Darling does not validate code signatures; like the client's previous csops
+	// answer, every process starts out reported as validly signed
+	task->bsd_proc->p_csflags = CS_VALID;
 
 	if (parent_task && parent_task->bsd_proc && parent_task->bsd_proc->p_pid == nsid) {
 		// exec replaces the task of the same process; like XNU, the BSD identity survives exec

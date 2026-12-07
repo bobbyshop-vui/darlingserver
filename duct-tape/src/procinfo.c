@@ -137,6 +137,8 @@ struct dtape_pidinfo_ctx {
 	uint64_t uniqueid;
 	uint64_t puniqueid;
 	int idversion;
+	uint32_t uid;
+	uint32_t gid;
 };
 
 static bool dtape_pidinfo_cb(struct proc* proc, void* context) {
@@ -157,6 +159,11 @@ static bool dtape_pidinfo_cb(struct proc* proc, void* context) {
 	ctx->uniqueid = proc->p_uniqueid;
 	ctx->puniqueid = proc->p_puniqueid;
 	ctx->idversion = proc->p_idversion;
+
+	// darlingserver keeps the credentials in the task's audit token (see dtape_task_uidgid)
+	dtape_task_t* task = dtape_task_for_proc(proc);
+	ctx->uid = task->xnu_task.audit_token.val[1];
+	ctx->gid = task->xnu_task.audit_token.val[2];
 	return false;
 };
 
@@ -212,6 +219,8 @@ static int dtape_proc_pidinfo(pid_t pid, uint32_t flavor, uint64_t buffer, int32
 			out.bsdinfo.pbi_pid = pid;
 			out.bsdinfo.pbi_ppid = ctx.ppid;
 			out.bsdinfo.pbi_pgid = ctx.pgid;
+			out.bsdinfo.pbi_uid = out.bsdinfo.pbi_ruid = out.bsdinfo.pbi_svuid = ctx.uid;
+			out.bsdinfo.pbi_gid = out.bsdinfo.pbi_rgid = out.bsdinfo.pbi_svgid = ctx.gid;
 			out.bsdinfo.pbi_nice = ctx.nice;
 			out.bsdinfo.pbi_start_tvsec = ctx.start.tv_sec;
 			out.bsdinfo.pbi_start_tvusec = ctx.start.tv_usec;
@@ -224,6 +233,8 @@ static int dtape_proc_pidinfo(pid_t pid, uint32_t flavor, uint64_t buffer, int32
 			out.shortinfo.pbsi_pid = pid;
 			out.shortinfo.pbsi_ppid = ctx.ppid;
 			out.shortinfo.pbsi_pgid = ctx.pgid;
+			out.shortinfo.pbsi_uid = out.shortinfo.pbsi_ruid = out.shortinfo.pbsi_svuid = ctx.uid;
+			out.shortinfo.pbsi_gid = out.shortinfo.pbsi_rgid = out.shortinfo.pbsi_svgid = ctx.gid;
 			out.shortinfo.pbsi_status = SRUN;
 			memcpy(out.shortinfo.pbsi_comm, ctx.comm, MAXCOMLEN);
 			out.shortinfo.pbsi_comm[MAXCOMLEN - 1] = '\0';
