@@ -270,6 +270,9 @@ add_library(darlingserver_duct_tape STATIC
 	src/psynch.c
 	src/condvar.c
 	src/debug.c
+	src/procinfo.c
+	src/codesign.c
+	src/sysctl.c
 
 	xnu/libkern/os/refcnt.c
 	xnu/libkern/gen/OSAtomicOperations.c
@@ -320,6 +323,8 @@ add_library(darlingserver_duct_tape STATIC
 	xnu/osfmk/ipc/mach_port.c
 	xnu/osfmk/ipc/mig_log.c
 	xnu/osfmk/ipc/ipc_eventlink.c
+
+	xnu/bsd/kern/kern_newsysctl.c
 
 	xnu/osfmk/i386/rtclock.c
 

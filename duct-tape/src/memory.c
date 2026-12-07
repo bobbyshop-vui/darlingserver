@@ -5,6 +5,7 @@
 #include <darlingserver/duct-tape/thread.h>
 #include <darlingserver/duct-tape/log.h>
 
+#include <sys/errno.h>
 #include <kern/zalloc.h>
 #include <kern/kalloc.h>
 #include <vm/vm_kern.h>
@@ -22,6 +23,8 @@ struct zone {
 struct kalloc_heap KHEAP_DEFAULT[1];
 // stub
 struct kalloc_heap KHEAP_DATA_BUFFERS[1];
+// stub
+struct kalloc_heap KHEAP_TEMP[1];
 
 // stub
 vm_size_t kalloc_max_prerounded = 0;
@@ -361,6 +364,20 @@ int (copyin)(const user_addr_t user_addr, void* kernel_addr, vm_size_t nbytes) {
 int (copyout)(const void* kernel_addr, user_addr_t user_addr, vm_size_t nbytes) {
 	// it doesn't actually modify kernel_addr
 	return (copyoutmap(current_map(), (void*)kernel_addr, user_addr, nbytes) == KERN_SUCCESS) ? 0 : 1;
+};
+
+// fetches a 64-bit value from user memory; like XNU's fuulong(), returns -1 if the address cannot be read
+uint64_t fuulong(user_addr_t addr) {
+	uint64_t value;
+	if ((copyin)(addr, &value, sizeof(value)) != 0) {
+		return (uint64_t)-1;
+	}
+	return value;
+};
+
+// stores a 64-bit value into user memory; returns 0 on success and EFAULT if the address cannot be written
+int suulong(user_addr_t addr, uint64_t value) {
+	return ((copyout)(&value, addr, sizeof(value)) != 0) ? EFAULT : 0;
 };
 
 int copyinmsg(const user_addr_t user_addr, char* kernel_addr, mach_msg_size_t nbytes) {

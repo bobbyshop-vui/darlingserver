@@ -613,6 +613,41 @@ calls = [
 	], XNU_BSD_TRAP_CALL | XNU_TRAP_NO_DTAPE_DEF | ALLOW_INTERRUPTIONS),
 
 	#
+	# BSD process layer
+	#
+
+	('proc_info', [
+		('callnum', 'int32_t'),
+		('pid', 'int32_t'),
+		('flavor', 'uint32_t'),
+		('arg', 'uint64_t'),
+		('buffer', 'uint64_t'),
+		('buffersize', 'int32_t'),
+	], [
+		('retval', 'uint32_t'),
+	], XNU_BSD_TRAP_CALL | XNU_TRAP_NO_DTAPE_DEF),
+
+	('csops', [
+		('pid', 'int32_t'),
+		('ops', 'uint32_t'),
+		('useraddr', 'uint64_t'),
+		('usersize', 'uint64_t'),
+	], [
+		('retval', 'uint32_t'),
+	], XNU_BSD_TRAP_CALL | XNU_TRAP_NO_DTAPE_DEF),
+
+	('sysctl', [
+		('name', 'uint64_t'),
+		('namelen', 'uint32_t'),
+		('oldp', 'uint64_t'),
+		('oldlenp', 'uint64_t'),
+		('newp', 'uint64_t'),
+		('newlen', 'uint64_t'),
+	], [
+		('retval', 'uint32_t'),
+	], XNU_BSD_TRAP_CALL | XNU_TRAP_NO_DTAPE_DEF),
+
+	#
 	# debug calls
 	#
 

@@ -36,6 +36,7 @@ void user_data_attr_manager_init(void);
 void ipc_voucher_init(void);
 
 void dtape_timer_init(void);
+void dtape_sysctl_init(void);
 void dtape_mk_timer_init(void);
 
 void dtape_init(const dtape_hooks_t* hooks) {
@@ -112,6 +113,9 @@ void dtape_init(const dtape_hooks_t* hooks) {
 
 	dtape_log_debug("host_statistics_init");
 	host_statistics_init();
+
+	dtape_log_debug("dtape_sysctl_init");
+	dtape_sysctl_init();
 };
 
 void dtape_init_in_thread(void) {
