@@ -94,6 +94,9 @@ static bool dtape_csops_cb(struct proc* proc, void* context) {
 int dtape_csops(int32_t pid, uint32_t ops, uint64_t useraddr, uint64_t usersize, uint32_t* retval) {
 	struct dtape_csops_ctx ctx;
 
+	// csops returns 0 on success; never leave the thread's previous BSD return value in place
+	*retval = 0;
+
 	if (pid == 0) {
 		pid = current_proc()->p_pid;
 	}
