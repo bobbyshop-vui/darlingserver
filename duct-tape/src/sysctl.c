@@ -51,6 +51,10 @@ SYSCTL_NODE(, 0, sysctl, CTLFLAG_RW | CTLFLAG_LOCKED, 0, "Sysctl internal magic"
 SYSCTL_NODE(, CTL_KERN, kern, CTLFLAG_RW | CTLFLAG_LOCKED, 0, "High kernel, proc, limits &c");
 SYSCTL_NODE(_kern, KERN_PROC, proc, CTLFLAG_RD | CTLFLAG_LOCKED, 0, "");
 
+// IOKit defines nodes under these; they are not registered yet, so names under them still resolve to ENOENT
+SYSCTL_NODE(, CTL_HW, hw, CTLFLAG_RW | CTLFLAG_LOCKED, 0, "hardware");
+SYSCTL_EXTENSIBLE_NODE(, CTL_DEBUG, debug, CTLFLAG_RW | CTLFLAG_LOCKED, 0, "Debugging");
+
 // the nodes defined by kern_newsysctl.c itself
 extern struct sysctl_oid sysctl__sysctl_debug;
 extern struct sysctl_oid sysctl__sysctl_name;

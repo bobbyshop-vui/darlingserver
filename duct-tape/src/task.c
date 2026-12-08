@@ -192,6 +192,9 @@ dtape_task_t* dtape_task_create(dtape_task_t* parent_task, uint32_t nsid, void* 
 
 	queue_init(&task->xnu_task.semaphore_list);
 
+	// IOKit keeps the user clients a task owns here
+	queue_init(&task->xnu_task.io_user_clients);
+
 	ipc_task_init(&task->xnu_task, parent_task ? &parent_task->xnu_task : NULL);
 
 	if (parent_task) {
@@ -872,9 +875,97 @@ proc_t proc_find_ident(struct proc_ident const *i) {
 	return task ? task->bsd_proc : NULL;
 };
 
+extern struct proc* current_proc(void);
+
+proc_t proc_find(int pid) {
+	struct dtape_proc* dproc;
+	proc_t found = PROC_NULL;
+
+	// like XNU's, the process returned is referenced until proc_rele()
+	dtape_mutex_lock(&dtape_proc_list_lock);
+	LIST_FOREACH(dproc, &dtape_proc_list, link) {
+		if (dproc->proc.p_pid == pid) {
+			dtape_task_retain(dproc->task);
+			found = &dproc->proc;
+			break;
+		}
+	}
+	dtape_mutex_unlock(&dtape_proc_list_lock);
+
+	return found;
+};
+
+void proc_name(int pid, char* buf, int size) {
+	struct dtape_proc* dproc;
+
+	if (size <= 0) {
+		return;
+	}
+
+	// like XNU's, the buffer is left alone if there is no such process
+	dtape_mutex_lock(&dtape_proc_list_lock);
+	LIST_FOREACH(dproc, &dtape_proc_list, link) {
+		if (dproc->proc.p_pid == pid) {
+			strlcpy(buf, dproc->proc.p_comm, size);
+			break;
+		}
+	}
+	dtape_mutex_unlock(&dtape_proc_list_lock);
+};
+
+int proc_selfpid(void) {
+	return current_proc()->p_pid;
+};
+
 int proc_rele(proc_t p) {
 	dtape_task_release(dtape_task_for_proc(p));
 	return 0;
+};
+
+//
+// task accessors for code outside osfmk (IOKit)
+//
+
+// osfmk uses the task_reference() macro; code outside osfmk calls the function
+void (task_reference)(task_t task) {
+	task_reference(task);
+};
+
+task_t (current_task)(void) {
+	return current_task_fast();
+};
+
+void* get_bsdtask_info(task_t task) {
+	return task->bsd_info;
+};
+
+vm_map_t get_task_map(task_t task) {
+	return task->map;
+};
+
+boolean_t get_task_pidsuspended(task_t task) {
+	return task->pidsuspended;
+};
+
+boolean_t get_task_suspended(task_t task) {
+	return task->suspend_count > 0;
+};
+
+queue_head_t* task_io_user_clients(task_t task) {
+	return &task->io_user_clients;
+};
+
+boolean_t task_is_gpu_denied(task_t task) {
+	return (task->t_flags & TF_GPU_DENIED) != 0;
+};
+
+void task_set_message_app_suspended(task_t task, boolean_t enable) {
+	task->message_app_suspended = enable;
+};
+
+void tasks_system_suspend(boolean_t suspend) {
+	// in XNU, this suspends every user task while the system sleeps; darlingserver's system never sleeps
+	dtape_stub_safe();
 };
 
 task_t proc_task(proc_t p) {

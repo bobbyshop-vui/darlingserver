@@ -12,8 +12,6 @@
 
 #include <sys/types.h>
 
-char version[] = "Darling 11.5";
-
 #if __x86_64__ || __i386__
 	// <copied from="xnu://7195.141.2/osfmk/i386/pcb.c"
 	unsigned int _MachineStateCount[] = {

@@ -37,7 +37,6 @@ void ipc_voucher_init(void);
 
 void dtape_timer_init(void);
 void dtape_sysctl_init(void);
-void dtape_libkern_init(void);
 void dtape_mk_timer_init(void);
 
 void dtape_init(const dtape_hooks_t* hooks) {
@@ -135,10 +134,6 @@ void dtape_init_in_thread(void) {
 	ux_handler_setup();
 
 	dtape_psynch_init();
-
-	// libkern's locks need a thread
-	dtape_log_debug("dtape_libkern_init");
-	dtape_libkern_init();
 };
 
 void dtape_deinit(void) {
