@@ -448,7 +448,35 @@ static void copyAndSetAttributes(std::string& fromPath, std::string& toPath) {
 	}
 }
 
+// Whether a user namespace map file holds exactly one line, "0 <outsideId> 1", and nothing else.
+// That is the map the launcher's rootless child writes for both uid_map and gid_map, mapping only
+// the user's own id; no other map looks like it.
+static bool hasSingleIdMap(const char* path, unsigned int outsideId) {
+	FILE* file = fopen(path, "r");
+	if (file == NULL) {
+		return false;
+	}
+
+	unsigned long long inside = 0, outside = 0, count = 0;
+	int fields = fscanf(file, "%llu %llu %llu", &inside, &outside, &count);
+
+	// the line may end with a newline, and nothing may follow it
+	int next = fgetc(file);
+	bool endsAfterLine = next == EOF || (next == '\n' && fgetc(file) == EOF);
+
+	fclose(file);
+
+	return fields == 3 && endsAfterLine && inside == 0 && count == 1 && outside == outsideId;
+}
+
+static bool gRootless = false;
+
 static void temp_drop_privileges(uid_t uid, gid_t gid) {
+	// in the launcher's rootless mode we are already the user's only id (0 in the namespace) and
+	// the ids the launcher named are not mapped there; there is nothing to drop
+	if (gRootless) {
+		return;
+	}
 	// it's important to drop GID first, because non-root users can't change their GID
 	if (setresgid(gid, gid, 0) < 0) {
 		fprintf(stderr, "Failed to temporarily drop group privileges\n");
@@ -461,6 +489,9 @@ static void temp_drop_privileges(uid_t uid, gid_t gid) {
 };
 
 static void perma_drop_privileges(uid_t uid, gid_t gid) {
+	if (gRootless) {
+		return;
+	}
 	if (setresgid(gid, gid, gid) < 0) {
 		fprintf(stderr, "Failed to drop group privileges\n");
 		exit(1);
@@ -472,6 +503,9 @@ static void perma_drop_privileges(uid_t uid, gid_t gid) {
 };
 
 static void regain_privileges() {
+	if (gRootless) {
+		return;
+	}
 	if (seteuid(0) < 0) {
 		fprintf(stderr, "Failed to regain root EUID\n");
 		exit(1);
@@ -538,7 +572,14 @@ int main(int argc, char** argv) {
 
 	prefix_length = strlen(prefix);
 
-	if (getuid() != 0 || getgid() != 0) {
+	// The launcher's rootless mode runs us as the user's only id (0) inside a user namespace that
+	// maps nothing else. The ids it named on the command line are outside that namespace and cannot
+	// be switched to, and every file we touch there is already the user's own, so the privileged
+	// steps below are meaningless. The kernel's maps are the only evidence we use.
+	gRootless = hasSingleIdMap("/proc/self/uid_map", (unsigned int) originalUID)
+		&& hasSingleIdMap("/proc/self/gid_map", (unsigned int) originalGID);
+
+	if (!gRootless && (getuid() != 0 || getgid() != 0)) {
 		fprintf(stderr, "darlingserver needs to start as root\n");
 		exit(1);
 	}
@@ -577,8 +618,14 @@ int main(int argc, char** argv) {
 
 		// now set our increased rlimit
 		if (setrlimit(RLIMIT_NOFILE, &increased_limit) != 0) {
-			fprintf(stderr, "Warning: failed to increase FD rlimit: %s\n", strerror(errno));
-			//exit(1);
+			// In the launcher's rootless mode we cannot raise the hard limit. Raise the soft limit
+			// to the hard limit we inherited instead, so the server and its children can still hold
+			// a good number of descriptors.
+			increased_limit.rlim_cur = increased_limit.rlim_max = default_limit.rlim_max;
+			if (setrlimit(RLIMIT_NOFILE, &increased_limit) != 0) {
+				fprintf(stderr, "Warning: failed to increase FD rlimit: %s\n", strerror(errno));
+				//exit(1);
+			}
 		}
 
 #endif
@@ -654,8 +701,10 @@ int main(int argc, char** argv) {
 		copyAndSetAttributes(fromPath, toPath);
 	}
 
-	// This is executed once at prefix creation
-	if (fix_permissions) {
+	// This is executed once at prefix creation. In rootless mode the launcher assembled the prefix
+	// with the user's own rights and the read-only system image it overlays belongs to the host's
+	// root, which we cannot hand to the namespace's ids; the files are already reachable as the user.
+	if (fix_permissions && !gRootless) {
 		const char* extra_paths[] = {
 			"/private/etc/passwd",
 			"/private/etc/master.passwd",
