@@ -48,6 +48,9 @@
 #include <vector>
 #include <execinfo.h>
 
+#include <fstream>
+#include <iterator>
+
 #include <darling-config.h>
 
 #include <darlingserver/bwrap-sandbox.hpp>
@@ -1196,6 +1199,18 @@ int main(int argc, char** argv) {
 		exit(1);
 	}
 
+	// The marker alone must not make this server skip the prefix's mounts: a user can set it in their
+	// own environment. It is inside its sandbox only if the user namespace is also the one bubblewrap
+	// made ("0 0 1"). A marked server never enters bubblewrap again, whatever its namespace is.
+	// Example (#bybylang): marked = getenv(marker); inSandbox = rootless && marked && uid_map == "0 0 1"
+	const bool marked = DarlingServer::BwrapSandbox::markerSet();
+	bool inSandbox = false;
+	if (runMode == DarlingServer::RunMode::Mode::Rootless && marked) {
+		std::ifstream mapFile("/proc/self/uid_map");
+		std::string uidMap((std::istreambuf_iterator<char>(mapFile)), std::istreambuf_iterator<char>());
+		inSandbox = DarlingServer::RunMode::isSingleIdMap(uidMap, 0);
+	}
+
 	// A directory other than the compiled-in one for the system image is taken only from a process
 	// that has no privileges of its own. Root mode, which assembles a prefix as root from that
 	// directory, always uses the installed one, so a user cannot make it load files of their choosing.
@@ -1214,7 +1229,7 @@ int main(int argc, char** argv) {
 		// to make. A prefix recorded as assembled by copying, or a DARLING_NOOVERLAYFS that asks for
 		// one, is left alone as well - bubblewrap would mount the same kernel overlay.
 		if (runMode == DarlingServer::RunMode::Mode::Rootless
-			&& !DarlingServer::BwrapSandbox::markerSet()
+			&& !marked
 			&& DarlingServer::BwrapSandbox::requested(getenv("DARLING_BWRAP"), true)
 			&& !DarlingServer::BwrapSandbox::requested(getenv("DARLING_NOOVERLAYFS"), true)
 			&& !prefixRecordedCopyMode(prefix)) {
@@ -1233,6 +1248,8 @@ int main(int argc, char** argv) {
 
 		unsetenv("DARLING_LIBEXEC_PATH");
 	}
+	// no guest process is to inherit the marker
+	unsetenv(DarlingServer::BwrapSandbox::MarkerName);
 
 	// The ids that own the user's files as this process sees them. In a user namespace the launcher
 	// maps the user to a single id, and the ids passed on the command line (the user's on the host) mean
@@ -1367,7 +1384,7 @@ int main(int argc, char** argv) {
 	}
 
 	// Failing to assemble the prefix exits with EX_UNAVAILABLE, which lets the darling client offer a different mode.
-	if (DarlingServer::BwrapSandbox::markerSet()) {
+	if (inSandbox) {
 		// bubblewrap assembled the prefix before this server started: the merged tree is already
 		// mounted over it, so there is no work directory to open here and no overlay to mount. The
 		// descriptor of the prefix is what the rest of the setup expects of the merged tree.

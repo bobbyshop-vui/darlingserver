@@ -237,6 +237,43 @@ static void testCommandLine() {
 	CHECK(command[command.size() - 1] == "0", "the server's own arguments are passed through");
 }
 
+// The launcher starts the server as plain "darlingserver", which bubblewrap would look up on PATH.
+// Example (#bybylang): fake_bwrap = print args; assert arg_after("--") == this_executable
+static void testEnterNamesThisExecutable(const char* temp) {
+	std::string fake = std::string(temp) + "/fake-bwrap";
+	FILE* file = fopen(fake.c_str(), "w");
+	CHECK(file != nullptr, "a stand-in for bubblewrap");
+	if (file == nullptr) {
+		return;
+	}
+	std::fputs("#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nprintf %s \"$2\"\n", file);
+	fclose(file);
+	CHECK(chmod(fake.c_str(), 0700) == 0, "made it executable");
+
+	char self[4096] = {};
+	CHECK(readlink("/proc/self/exe", self, sizeof(self) - 1) > 0, "this test's own program");
+
+	int fds[2];
+	CHECK(pipe(fds) == 0, "a pipe for its output");
+	pid_t child = fork();
+	if (child == 0) {
+		const char* argv[] = { "darlingserver", "/p", "1000", "1000", "7", "0", nullptr };
+		dup2(fds[1], 1);
+		enter(fake, "/p", "/p.workdir/private", "/image", 6, (char**)argv);
+		_exit(1);
+	}
+	close(fds[1]);
+	char ran[4096] = {};
+	size_t used = 0;
+	ssize_t n;
+	while (used < sizeof(ran) - 1 && (n = read(fds[0], ran + used, sizeof(ran) - 1 - used)) > 0) {
+		used += (size_t)n;
+	}
+	close(fds[0]);
+	waitpid(child, nullptr, 0);
+	CHECK(std::string(ran) == self, "the sandbox runs this executable, not a darlingserver found on PATH");
+}
+
 static void testRunModeClassification() {
 	using namespace DarlingServer::RunMode;
 
@@ -297,6 +334,7 @@ int main(int argc, char** argv) {
 	testFindBubblewrap(temp);
 	testWorkDirectory(temp);
 	testCommandLine();
+	testEnterNamesThisExecutable(temp);
 	testRunModeClassification();
 
 	if (fails == 0) {

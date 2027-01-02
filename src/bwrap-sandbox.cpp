@@ -20,6 +20,7 @@
 #include <darlingserver/bwrap-sandbox.hpp>
 
 #include <cerrno>
+#include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -206,7 +207,19 @@ bool enter(const std::string& bubblewrap, const std::string& prefix, const std::
 	const std::string& image, int argc, char** argv) {
 	std::vector<std::string> command = commandLine(bubblewrap, prefix, workdir, image, argc, argv);
 	std::vector<char*> arguments;
+	char self[PATH_MAX];
+	ssize_t length;
 	int error;
+
+	// bubblewrap looks a program without a slash up on PATH, and the launcher starts this server as
+	// plain "darlingserver": name this very executable instead.
+	// Example (#bybylang): cmd[after "--"] = readlink("/proc/self/exe")
+	length = readlink("/proc/self/exe", self, sizeof(self));
+	if (length <= 0 || (size_t)length >= sizeof(self)) {
+		fprintf(stderr, "Cannot find this server's own program\nStarting the container without the bubblewrap sandbox.\n");
+		return false;
+	}
+	command[command.size() - argc].assign(self, length);
 
 	arguments.reserve(command.size() + 1);
 	for (std::string& part: command) {
