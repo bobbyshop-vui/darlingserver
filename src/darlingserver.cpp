@@ -1323,6 +1323,10 @@ static void handle_sigusr1(int signum) {
 };
 
 int main(int argc, char** argv) {
+	// Apple signs the simulator loader with SHA-1, which some distributions' OpenSSL
+	// policy refuses by default. This allows it for darlingserver's process only.
+	setenv("OPENSSL_ENABLE_SHA1_SIGNATURES", "1", 1);
+
 	const char* prefix = NULL;
 	uid_t originalUID = -1;
 	gid_t originalGID = -1;
